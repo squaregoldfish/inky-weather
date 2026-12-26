@@ -37,6 +37,9 @@ MAIN_COLOR = '#FF0000'
 
 SUNRISE = '#ff9900'
 SUNSET = '#ff2200'
+NIGHT = '#0000AA';
+TWIGHLIGHT = '#FF8800'
+DAY = '#EEEE00'
 
 BARB_BUFFER = 0.71
 TEMPERATURE_PADDING = 0.5
@@ -453,36 +456,79 @@ def get_sun(position):
     today_sun = sun(location.observer, date=today, tzinfo=location.timezone)
     tomorrow_sun = sun(location.observer, date=tomorrow, tzinfo=location.timezone)
 
+    dawn = today_sun['dawn'] if today_sun['sunrise'] >= datetime.now(TIMEZONE) else tomorrow_sun['dawn'] 
     sunrise = today_sun['sunrise'] if today_sun['sunrise'] >= datetime.now(TIMEZONE) else tomorrow_sun['sunrise'] 
     sunset = today_sun['sunset'] if today_sun['sunset'] >= datetime.now(TIMEZONE) else tomorrow_sun['sunset'] 
+    dusk = today_sun['dusk'] if today_sun['sunset'] >= datetime.now(TIMEZONE) else tomorrow_sun['dusk'] 
 
-    return(sunrise, sunset)
+    return(dawn, sunrise, sunset, dusk)
 
-def sun_info(d, sunrise, sunset):
+def minute_of_day(time):
+    return (time.hour * 60 + time.minute)
+
+def sun_info(d, dawn, sunrise, sunset, dusk):
+    dawn_minute = minute_of_day(dawn)
+    sunrise_minute = minute_of_day(sunrise)
+    sunset_minute = minute_of_day(sunset)
+    dusk_minute = minute_of_day(dusk)
+
+    # Make segments
+    segments = []
+    segments.append(dawn_minute)
+    segments.append(sunrise_minute - dawn_minute)
+    segments.append(sunset_minute - sunrise_minute)
+    segments.append(dusk_minute - sunset_minute)
+    segments.append(1440 - dusk_minute)    
+
+    colors = [NIGHT, TWIGHLIGHT, DAY, TWIGHLIGHT, NIGHT]
+
+    # Copy gauge chart logic into here.
+    # Wedges for 00:00 - dawn - sunrise - sunset - dusk - midnight
+    plt.rc('font', family=FONT, weight='regular', size=10)
+    fig, ax = plt.subplots(figsize=(6, 3))
+    ax.set_aspect('equal')
+
+    # Define geometry
+    ax.pie(segments, colors=colors, counterclock=False, startangle=-90,
+         wedgeprops=dict(width=0.3, linewidth=0))
+
+    current_minute = datetime.now(TIMEZONE).hour * 60 + \
+        datetime.now(TIMEZONE).minute
+    
+    angle_rad = np.deg2rad(-90 - (current_minute * 0.25))
+    needle_len = 0.53
+    nx, ny = needle_len * np.cos(angle_rad), needle_len * np.sin(angle_rad)
+    ax.scatter([nx], [ny], lw=5, color='black', zorder=5)
+
+    ax.axis('off')
+    plt.tight_layout()
+
+    plot_bytes = io.BytesIO()
+    # Save the figure as an SVG file
+    plt.savefig(plot_bytes, format='svg', transparent=True)
+    plt.close()
+
+    d.append(draw.Image(420, 312, 215, 215, data=plot_bytes.getvalue(),
+        mime_type='image/svg+xml', embed=True))
+
     sunrise_hour = sunrise.strftime("%H")
     sunrise_minute = sunrise.strftime("%M")
     sunset_hour = sunset.strftime("%H")
     sunset_minute = sunset.strftime("%M")
 
     sunrise_hour_offset = 2 if sunrise_hour[-1] == '1' else 0
+    sunrise_minute_offset = 2 if sunrise_minute[-1] == '1' else 0
     sunset_hour_offset = 2 if sunset_hour[-1] == '1' else 0
+    sunset_minute_offset = 2 if sunset_minute[-1] == '1' else 0
  
-    d.append(draw.Image(540, 402, 45, 45, 'sunrise.svg', embed=True))
-    d.append(draw.Text(sunrise_hour, 35, 632 - sunrise_hour_offset, 433,
-        font_weight='Bold', fill=SUNRISE, stroke_width=0, text_anchor='end'))
-    d.append(draw.Text(':', 35, 629, 431, font_weight='Bold',
-        fill=SUNRISE, stroke_width=0))
-    d.append(draw.Text(sunrise_minute, 35, 645, 433, font_weight='Bold',
-        fill=SUNRISE, stroke_width=0))
-
-    d.append(draw.Image(540, 442, 45, 45, 'sunset.svg', embed=True))
-    d.append(draw.Text(sunset_hour, 35, 632 - sunset_hour_offset, 471,
-        font_weight='Bold', fill=SUNSET, stroke_width=0, text_anchor='end'))
-    d.append(draw.Text(':', 35, 629, 469, font_weight='Bold', 
-        fill=SUNSET, stroke_width=0))
-    d.append(draw.Text(sunset_minute, 35, 645, 471, font_weight='Bold',
-        fill=SUNSET, stroke_width=0))
-
+    d.append(draw.Text(sunrise_hour, 18, 483 - sunrise_hour_offset, 439,
+        font_weight='Bold', fill=TWIGHLIGHT, stroke_width=0, text_anchor='end'))
+    d.append(draw.Text(sunrise_minute, 18, 483 - sunrise_minute_offset,
+        459, font_weight='Bold', fill=TWIGHLIGHT, stroke_width=0, text_anchor='end'))
+    d.append(draw.Text(sunset_hour, 18, 593 - sunset_hour_offset, 439,
+        font_weight='Bold', fill=TWIGHLIGHT, stroke_width=0, text_anchor='end'))
+    d.append(draw.Text(sunset_minute, 18, 593 - sunset_minute_offset,
+        459, font_weight='Bold', fill=TWIGHLIGHT, stroke_width=0, text_anchor='end'))
 
 def draw_netatmo_outdoor(canvas, outdoor_module, bedroom_module):
     # Temperature
@@ -727,7 +773,7 @@ if 'dashboard_data' in netatmo['devices'][0]:
     daily = daily[1:6].copy()
 
     # Sun info
-    sunrise, sunset = get_sun(config['location'])
+    dawn, sunrise, sunset, dusk = get_sun(config['location'])
 
     # Prepare canvas
     d = draw.Drawing(800, 480, origin=(0, 0), font_family=FONT)
@@ -760,7 +806,7 @@ if 'dashboard_data' in netatmo['devices'][0]:
     rain(d, rain_module, forecast_rain)
 
     # Sun info
-    sun_info(d, sunrise, sunset)
+    sun_info(d, dawn, sunrise, sunset, dusk)
 
     # Daily forecast plot
     daily_forecast(d, daily)
