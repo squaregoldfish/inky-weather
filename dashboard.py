@@ -1,4 +1,5 @@
 from astral import LocationInfo
+from astral.moon import moonrise, moonset, phase
 from astral.sun import sun
 import cartopy.crs as ccrs
 import cartopy.feature as cfeature
@@ -40,6 +41,7 @@ SUNSET = '#ff2200'
 NIGHT = '#0000AA';
 TWIGHLIGHT = '#FF8800'
 DAY = '#EEEE00'
+MOON_TEXT = '#999999'
 
 BARB_BUFFER = 0.71
 TEMPERATURE_PADDING = 0.5
@@ -446,7 +448,7 @@ def battery(y, name, value):
     d.append(draw.Circle(790, y, 6, stroke_width=0, fill=color))
 
 def get_sun(position):
-    today = datetime.now().date()
+    today = datetime.now(TIMEZONE).date()
     tomorrow = today + timedelta(days=1)
 
     location = LocationInfo(name='Home', region='', timezone=TIMEZONE,
@@ -462,6 +464,24 @@ def get_sun(position):
     dusk = today_sun['dusk'] if today_sun['sunset'] >= datetime.now(TIMEZONE) else tomorrow_sun['dusk'] 
 
     return(dawn, sunrise, sunset, dusk)
+
+def get_moon(position):
+    today = datetime.now(TIMEZONE).date()
+    tomorrow = today + timedelta(days=1)
+
+    location = LocationInfo(name='Home', region='', timezone=TIMEZONE,
+                        latitude=position['latitude'],
+                        longitude=position['longitude'])
+
+    moonrise_today = moonrise(location, today, location.timezone)
+    moonset_today = moonset(location, today, location.timezone)
+    moonrise_tomorrow = moonrise(location, tomorrow, location.timezone)
+    moonset_tomorrow = moonset(location, tomorrow, location.timezone)
+
+    moonup = moonrise_today if moonrise_today >= datetime.now(TIMEZONE) else moonrise_tomorrow
+    moondown = moonset_today if moonset_today >= datetime.now(TIMEZONE) else moonset_tomorrow
+
+    return moonup, moondown, phase(datetime.now(TIMEZONE))
 
 def minute_of_day(time):
     return (time.hour * 60 + time.minute)
@@ -508,7 +528,7 @@ def sun_info(d, dawn, sunrise, sunset, dusk):
     plt.savefig(plot_bytes, format='svg', transparent=True)
     plt.close()
 
-    d.append(draw.Image(420, 312, 215, 215, data=plot_bytes.getvalue(),
+    d.append(draw.Image(425, 312, 215, 215, data=plot_bytes.getvalue(),
         mime_type='image/svg+xml', embed=True))
 
     sunrise_hour = sunrise.strftime("%H")
@@ -521,14 +541,14 @@ def sun_info(d, dawn, sunrise, sunset, dusk):
     sunset_hour_offset = 2 if sunset_hour[-1] == '1' else 0
     sunset_minute_offset = 2 if sunset_minute[-1] == '1' else 0
  
-    d.append(draw.Text(sunrise_hour, 18, 483 - sunrise_hour_offset, 439,
+    d.append(draw.Text(sunrise_hour, 18, 488 - sunrise_hour_offset, 437,
         font_weight='Bold', fill=TWIGHLIGHT, stroke_width=0, text_anchor='end'))
-    d.append(draw.Text(sunrise_minute, 18, 483 - sunrise_minute_offset,
-        459, font_weight='Bold', fill=TWIGHLIGHT, stroke_width=0, text_anchor='end'))
-    d.append(draw.Text(sunset_hour, 18, 593 - sunset_hour_offset, 439,
+    d.append(draw.Text(sunrise_minute, 18, 488 - sunrise_minute_offset,
+        457, font_weight='Bold', fill=TWIGHLIGHT, stroke_width=0, text_anchor='end'))
+    d.append(draw.Text(sunset_hour, 18, 598 - sunset_hour_offset, 437,
         font_weight='Bold', fill=TWIGHLIGHT, stroke_width=0, text_anchor='end'))
-    d.append(draw.Text(sunset_minute, 18, 593 - sunset_minute_offset,
-        459, font_weight='Bold', fill=TWIGHLIGHT, stroke_width=0, text_anchor='end'))
+    d.append(draw.Text(sunset_minute, 18, 598 - sunset_minute_offset,
+        457, font_weight='Bold', fill=TWIGHLIGHT, stroke_width=0, text_anchor='end'))
 
 def draw_netatmo_outdoor(canvas, outdoor_module, bedroom_module):
     # Temperature
@@ -727,6 +747,32 @@ def get_remaining_precip(hourly):
     precip_sum = hourly[hourly['date'] < tomorrow]['precipitation'].sum()
     return round(precip_sum, 1)
 
+def moon_info(d, up, down, phase):
+    image = f'moon/{round(phase):02d}.png'
+
+    with open(image, 'rb') as img:
+        d.append(draw.Image(655, 395, 86, 86, data=img.read(),
+            mime_type='image/png', embed=True))
+
+
+    up_hour = up.strftime("%H")
+    up_minute = up.strftime("%M")
+    down_hour = down.strftime("%H")
+    down_minute = down.strftime("%M")
+
+    up_hour_offset = 2 if up_hour[-1] == '1' else 0
+    up_minute_offset = 2 if up_minute[-1] == '1' else 0
+    down_hour_offset = 2 if down_hour[-1] == '1' else 0
+    down_minute_offset = 2 if down_minute[-1] == '1' else 0
+
+    d.append(draw.Text(up_hour, 18, 655 - up_hour_offset, 437,
+        font_weight='Bold', fill=MOON_TEXT, stroke_width=0, text_anchor='end'))
+    d.append(draw.Text(up_minute, 18, 655 - up_minute_offset,
+        457, font_weight='Bold', fill=MOON_TEXT, stroke_width=0, text_anchor='end'))
+    d.append(draw.Text(down_hour, 18, 762 - down_hour_offset, 437,
+        font_weight='Bold', fill=MOON_TEXT, stroke_width=0, text_anchor='end'))
+    d.append(draw.Text(down_minute, 18, 762 - down_minute_offset,
+        457, font_weight='Bold', fill=MOON_TEXT, stroke_width=0, text_anchor='end'))
 
 # Load Config
 with open('config.toml') as cin:
@@ -794,9 +840,9 @@ if 'dashboard_data' in netatmo['devices'][0]:
         living_room_module['time'], rain_module['time']))
 
     # Netatmo Battery Status
-    battery(436, 'O', outdoor_module['battery'])
-    battery(453, 'R', rain_module['battery'])
-    battery(470, 'I', living_room_module['battery'])
+    #battery(436, 'O', outdoor_module['battery'])
+    #battery(453, 'R', rain_module['battery'])
+    #battery(470, 'I', living_room_module['battery'])
 
     # Hourly forecast plot
     hourly_forecast(d, hourly, sunrise, sunset)
@@ -807,6 +853,11 @@ if 'dashboard_data' in netatmo['devices'][0]:
 
     # Sun info
     sun_info(d, dawn, sunrise, sunset, dusk)
+
+    # Moon info
+    moonrise, moonset, phase = get_moon(config['location'])
+    moon_info(d, moonrise, moonset, phase)
+
 
     # Daily forecast plot
     daily_forecast(d, daily)
