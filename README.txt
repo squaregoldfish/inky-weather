@@ -21,3 +21,7 @@ Gauge chart based on https://en.moonbooks.org/Articles/How-to-Create-a-Gauge-Cha
 
 Moon images from NASA (Public Domain), rendered with XPlanet (https://xplanet.sourceforge.net)
 
+Icons:
+  Battery: Adrien Coquet via Noun Project
+  Weather: HDM via Noun Project
+           https://thenounproject.com/browse/collection-icon/weather-and-disasters-222419/

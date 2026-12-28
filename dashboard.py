@@ -16,6 +16,7 @@ from matplotlib.ticker import MaxNLocator
 from matplotlib.ticker import MultipleLocator
 import numpy as np
 import os
+from operator import itemgetter
 import pandas as pd
 import pytz
 import shutil
@@ -43,9 +44,13 @@ TWIGHLIGHT = '#FF8800'
 DAY = '#EEEE00'
 MOON_TEXT = '#999999'
 
+SEVERITY_YELLOW = 0
+SEVERITY_ORANGE = 1
+SEVERITY_RED = 2
+SEVERITY_COLORS = ['#FFBB00', '#FF8800', '#FF0000']
+
 BARB_BUFFER = 0.71
 TEMPERATURE_PADDING = 0.5
-
 
 FONT = 'Roboto Mono'
 
@@ -473,13 +478,8 @@ def get_moon(position):
                         latitude=position['latitude'],
                         longitude=position['longitude'])
 
-    moonrise_today = moonrise(location, today, location.timezone)
-    moonset_today = moonset(location, today, location.timezone)
-    moonrise_tomorrow = moonrise(location, tomorrow, location.timezone)
-    moonset_tomorrow = moonset(location, tomorrow, location.timezone)
-
-    moonup = moonrise_today if moonrise_today >= datetime.now(TIMEZONE) else moonrise_tomorrow
-    moondown = moonset_today if moonset_today >= datetime.now(TIMEZONE) else moonset_tomorrow
+    moonup = moonrise(location, today, location.timezone)
+    moondown = moonset(location, today, location.timezone)
 
     return moonup, moondown, phase(datetime.now(TIMEZONE))
 
@@ -751,7 +751,7 @@ def moon_info(d, up, down, phase):
     image = f'moon/{round(phase):02d}.png'
 
     with open(image, 'rb') as img:
-        d.append(draw.Image(655, 395, 86, 86, data=img.read(),
+        d.append(draw.Image(650, 395, 86, 86, data=img.read(),
             mime_type='image/png', embed=True))
 
 
@@ -765,14 +765,100 @@ def moon_info(d, up, down, phase):
     down_hour_offset = 2 if down_hour[-1] == '1' else 0
     down_minute_offset = 2 if down_minute[-1] == '1' else 0
 
-    d.append(draw.Text(up_hour, 18, 655 - up_hour_offset, 437,
+    d.append(draw.Text(up_hour, 18, 650 - up_hour_offset, 437,
         font_weight='Bold', fill=MOON_TEXT, stroke_width=0, text_anchor='end'))
-    d.append(draw.Text(up_minute, 18, 655 - up_minute_offset,
+    d.append(draw.Text(up_minute, 18, 650 - up_minute_offset,
         457, font_weight='Bold', fill=MOON_TEXT, stroke_width=0, text_anchor='end'))
-    d.append(draw.Text(down_hour, 18, 762 - down_hour_offset, 437,
+    d.append(draw.Text(down_hour, 18, 757 - down_hour_offset, 437,
         font_weight='Bold', fill=MOON_TEXT, stroke_width=0, text_anchor='end'))
-    d.append(draw.Text(down_minute, 18, 762 - down_minute_offset,
+    d.append(draw.Text(down_minute, 18, 757 - down_minute_offset,
         457, font_weight='Bold', fill=MOON_TEXT, stroke_width=0, text_anchor='end'))
+
+def get_warnings(battery_info):
+    warnings = []
+
+    # Battery
+    for (module, percent) in battery_info.items():
+        weather_warning = None
+        if percent < 20:
+            weather_warning = SEVERITY_RED
+        
+        if weather_warning is not None:
+            warnings.append({
+                'icon': 'battery',
+                'severity': weather_warning,
+                'message1': 'Battery',
+                'message2': f'{module} {percent}%'
+            })
+
+    return warnings
+
+def sort_warning(warning):
+    start = warning.get("start")
+    return (
+        -(warning.get("severity") or 0),  # higher severity first
+        start is None,                   # missing/None dates last
+        start or datetime.max,            # earlier dates first
+    )
+
+def format_warning_time(warning):
+    if warning['start'] > datetime.now(TIMEZONE):
+        text = warning['start'].strftime('%a %-d %H:%M')
+    else:
+        text = f'> {warning['end'].strftime('%a %-d %H:%M')}'
+
+    return text
+
+def draw_warning(d, x, y, warning):
+    xs = [460, 625]
+    ys = [390, 435]
+
+    width = 150
+    height = 40
+    
+    warning_active = False
+    if 'start' not in warning or warning['start'] <= datetime.now(TIMEZONE):
+        warning_active = True
+    
+    # Outline
+    color = SEVERITY_COLORS[warning['severity']]
+    d.append(draw.Rectangle(xs[x], ys[y], width, height,
+                      stroke=color, stroke_width=2,
+                      fill=color if warning_active else '#FFFFFF'))
+
+    # Icon background
+    d.append(draw.Rectangle(xs[x], ys[y], height, height,
+                      stroke=None, fill=color))
+
+    # Icon
+    icon_path = f'icons/{warning['icon']}.png'
+    if os.path.exists(icon_path):
+        with open(icon_path, 'rb') as icon:
+            d.append(draw.Image(xs[x] + 2, ys[y] + 3, 35, 35, data=icon.read(),
+                mime_type='image/png', embed=True))
+
+    # Text
+    text_color = '#FFFFFF' if warning_active else color
+    d.append(draw.Text(warning['message1'], 18, xs[x] + 45, ys[y] + 19,
+        font_weight='Bold', fill=text_color, stroke_width=0, text_anchor='start'))
+
+    text2 = ''
+    if 'start' in warning:
+        text2 = format_warning_time(warning)
+    elif 'message2' in warning:
+        text2 = warning['message2']
+
+    d.append(draw.Text(text2, 12, xs[x] + 45, ys[y] + 35,
+        font_weight='Bold', fill=text_color, stroke_width=0, text_anchor='start'))
+
+def draw_warnings(d, warnings):
+    sorted_warnings = sorted(warnings, key=sort_warning)[:4]
+
+    for i in range(len(sorted_warnings)):
+        x = 0 if len(sorted_warnings) > 2 and i < 2 else 1
+        y = 0 if i % 2 == 0 else 1
+
+        draw_warning(d, x, y, sorted_warnings[i])
 
 # Load Config
 with open('config.toml') as cin:
@@ -839,11 +925,6 @@ if 'dashboard_data' in netatmo['devices'][0]:
     draw_last_netatmo_time(d, (bedroom_module['time_utc'], outdoor_module['time'],
         living_room_module['time'], rain_module['time']))
 
-    # Netatmo Battery Status
-    #battery(436, 'O', outdoor_module['battery'])
-    #battery(453, 'R', rain_module['battery'])
-    #battery(470, 'I', living_room_module['battery'])
-
     # Hourly forecast plot
     hourly_forecast(d, hourly, sunrise, sunset)
 
@@ -851,13 +932,28 @@ if 'dashboard_data' in netatmo['devices'][0]:
     forecast_rain = get_remaining_precip(hourly)
     rain(d, rain_module, forecast_rain)
 
-    # Sun info
-    sun_info(d, dawn, sunrise, sunset, dusk)
+    battery_info = {
+        'Outdoor': outdoor_module['battery'],
+        'Rain': rain_module['battery'],
+        'Indoor': living_room_module['battery']
+    }
 
-    # Moon info
-    moonrise, moonset, phase = get_moon(config['location'])
-    moon_info(d, moonrise, moonset, phase)
+    warnings = get_warnings(battery_info)
 
+    if len(warnings) < 3:
+        sun_info(d, dawn, sunrise, sunset, dusk)
+
+    if len(warnings) == 0:
+        moonrise, moonset, phase = get_moon(config['location'])
+        moon_info(d, moonrise, moonset, phase)
+
+    draw_warnings(d, warnings)
+
+    # Netatmo Battery Status
+    if len(warnings) == 0:
+        battery(436, 'O', outdoor_module['battery'])
+        battery(453, 'R', rain_module['battery'])
+        battery(470, 'I', living_room_module['battery'])
 
     # Daily forecast plot
     daily_forecast(d, daily)
