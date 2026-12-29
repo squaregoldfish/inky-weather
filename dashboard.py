@@ -472,14 +472,24 @@ def get_sun(position):
 
 def get_moon(position):
     today = datetime.now(TIMEZONE).date()
-    tomorrow = today + timedelta(days=1)
 
     location = LocationInfo(name='Home', region='', timezone=TIMEZONE,
                         latitude=position['latitude'],
                         longitude=position['longitude'])
 
-    moonup = moonrise(location, today, location.timezone)
-    moondown = moonset(location, today, location.timezone)
+    try:
+        moonup = moonrise(location, today, location.timezone)
+        if moonup is None:
+            moonup = moonrise(location, today + timedelta(days=1), location.timezone)
+    except ValueError:
+        moonup = None
+
+    try:
+        moondown = moonset(location, today, location.timezone)
+        if moondown is None:
+            moondown = moonset(location, today + timedelta(days=1), location.timezone)
+    except ValueError:
+        moondown = None
 
     return moonup, moondown, phase(datetime.now(TIMEZONE))
 
@@ -754,11 +764,10 @@ def moon_info(d, up, down, phase):
         d.append(draw.Image(650, 395, 86, 86, data=img.read(),
             mime_type='image/png', embed=True))
 
-
-    up_hour = up.strftime("%H")
-    up_minute = up.strftime("%M")
-    down_hour = down.strftime("%H")
-    down_minute = down.strftime("%M")
+    up_hour = up.strftime("%H") if up is not None else '--'
+    up_minute = up.strftime("%M") if up is not None else '--'
+    down_hour = down.strftime("%H") if down is not None else '--'
+    down_minute = down.strftime("%M") if down is not None else '--'
 
     up_hour_offset = 2 if up_hour[-1] == '1' else 0
     up_minute_offset = 2 if up_minute[-1] == '1' else 0
@@ -796,9 +805,9 @@ def get_warnings(battery_info):
 def sort_warning(warning):
     start = warning.get("start")
     return (
-        -(warning.get("severity") or 0),  # higher severity first
-        start is None,                   # missing/None dates last
-        start or datetime.max,            # earlier dates first
+        -(warning.get("severity") or 0),
+        start is None,
+        start or datetime.max
     )
 
 def format_warning_time(warning):
