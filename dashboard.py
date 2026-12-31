@@ -789,7 +789,7 @@ def get_warnings(battery_info):
     # Battery
     for (module, percent) in battery_info.items():
         weather_warning = None
-        if percent < 20:
+        if percent <= 20:
             weather_warning = SEVERITY_RED
         
         if weather_warning is not None:
